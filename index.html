@@ -1625,7 +1625,7 @@ font-size:14px;color:var(--ink);
       appId: "1:717285423405:web:0f6585b589b056a683fba4",
       measurementId: "G-BP5J01SEMM"
     };
-    const ADMIN_UID = "47u3PWdWO8VmvLorYuGwpeA4JBS2";
+    const ADMIN_UIDS = ["47u3PWdWO8VmvLorYuGwpeA4JBS2", "5X4hu2onV0Q0zav4eUSK2MTARnu2"]; // manter igual nas regras do Firestore
     const FIRESTORE_DOC_PATH = ["dashboard", "main"];
     const FIRESTORE_CHUNK_SIZE = 400000; // 400 KB por pedaço (abaixo do limite de 1 MB)
     const FIRESTORE_DEBOUNCE_MS = 1100; // Aguarda 1,1s para agrupar alterações em segundo plano
@@ -1806,7 +1806,7 @@ font-size:14px;color:var(--ink);
 
         firebaseAuth.onAuthStateChanged((user) => {
           currentUser = user;
-          isAdmin = !!(user && ADMIN_UID && user.uid === ADMIN_UID);
+          isAdmin = !!(user && ADMIN_UIDS.includes(user.uid));
           updateRoleUI();
           renderCurrentSection();
           window.Estoque?.sessao(user, isAdmin);
