@@ -546,6 +546,9 @@ font-size:14px;color:var(--ink);
       .tab-fit .ie-input { position:static; transform:none; width:100%; font-size:16px; }
     }
     body.viewer-mode .tab-fit td.admin-only { display:none !important; }
+
+    #tab-atividades tbody td[data-l="Atividade"] { font-weight:700; }
+    #tab-atividades .ie-input { scroll-margin-top:96px; }
 </style>
 </head>
 <body class="min-h-screen antialiased viewer-mode sem-painel">
@@ -2606,6 +2609,16 @@ font-size:14px;color:var(--ink);
       renderActiveTabTableBody();
     }
 
+    // As n linhas de data mais recente, mantendo a ordem em que ja apareciam na tabela
+    function ultimasLinhas(rows, n) {
+      if (rows.length <= n) return rows;
+      const data = r => /^\d{4}-\d{2}-\d{2}/.test(r['Data'] || '') ? r['Data'] + ' ' + (r['Hora início'] || '') : '';
+      const chaves = rows.map(data);
+      return rows.map((_, i) => i)
+        .sort((a, b) => (chaves[a] < chaves[b] ? 1 : chaves[a] > chaves[b] ? -1 : a - b))
+        .slice(0, n).sort((a, b) => a - b).map(i => rows[i]);
+    }
+
     function renderActiveTabTableBody() {
       const tab = getActiveTab();
       const rawRows = db.records[tab.id] || [];
@@ -2656,6 +2669,8 @@ font-size:14px;color:var(--ink);
         });
       }
 
+      visibleRows = ultimasLinhas(visibleRows, tab.isMaster ? 20 : 50);
+
       const tbody = document.getElementById('activity-table-body');
       if (visibleRows.length === 0) {
         tbody.innerHTML = `<tr><td colspan="${tab.columns.length + 1}" class="px-4 py-8 text-center text-slate-400">Nenhum registro encontrado nesta aba.</td></tr>`;
@@ -2689,7 +2704,7 @@ font-size:14px;color:var(--ink);
           : '';
 
         return `
-          <tr class="hover:bg-slate-50 transition">
+          <tr data-row="${escapeHTML(row._id)}" class="hover:bg-slate-50 transition">
             ${tds}
             <td class="px-3 py-2 text-center whitespace-nowrap space-x-1 no-print admin-only">
               ${btnTrabalhar}
@@ -2704,7 +2719,32 @@ font-size:14px;color:var(--ink);
       }).join('');
     }
 
+    // Ao salvar uma celula a tabela e redesenhada e o clique na celula seguinte se perdia.
+    // Guarda qual celula foi pressionada para abri-la depois de salvar.
+    let celulaPressionada = null;
+    document.addEventListener('mousedown', (e) => {
+      const td = e.button === 0 && e.target.closest ? e.target.closest('#activity-table-body tr[data-row] > td') : null;
+      celulaPressionada = td && td.cellIndex < getActiveTab().columns.length && !td.querySelector('.ie-input')
+        ? { rowId: td.parentElement.dataset.row, idx: td.cellIndex } : null;
+    }, true);
+
+    function abrirCelula(alvo) {
+      if (!alvo) return;
+      const tab = getActiveTab();
+      const tr = [...document.querySelectorAll('#activity-table-body tr[data-row]')].find(l => l.dataset.row === alvo.rowId);
+      if (tr) startInlineEdit(tr.cells[alvo.idx], tab.id, alvo.rowId, tab.columns[alvo.idx]);
+    }
+
+    function celulaVizinha(td, passo) {
+      const linhas = [...document.querySelectorAll('#activity-table-body tr[data-row]')];
+      const total = getActiveTab().columns.length;
+      const pos = linhas.indexOf(td.parentElement) * total + td.cellIndex + passo;
+      if (pos < 0 || pos >= linhas.length * total) return null;
+      return { rowId: linhas[Math.floor(pos / total)].dataset.row, idx: pos % total };
+    }
+
     function startInlineEdit(td, tabId, rowId, col) {
+      celulaPressionada = null;
       if (!requireAdmin()) return;
       if (td.querySelector('input, select')) return;
       const row = (db.records[tabId] || []).find(r => r._id === rowId);
@@ -2747,9 +2787,14 @@ font-size:14px;color:var(--ink);
       if (input.tagName === 'INPUT' && input.type === 'text') input.select();
 
       let saved = false;
+      const valorInicial = input.value;
       const commit = () => {
         if (saved) return;
         saved = true;
+        const proxima = celulaPressionada;
+        celulaPressionada = null;
+        if (proxima) setTimeout(() => abrirCelula(proxima), 0);
+        if (input.value === valorInicial) { renderActiveTabTableBody(); return; } // so passou pela celula
         let newVal = input.value.trim();
         if (col === 'Duração (min)' && newVal !== '') newVal = formatDuration(newVal);
         row[col] = newVal;
@@ -2776,6 +2821,10 @@ font-size:14px;color:var(--ink);
       input.addEventListener('blur', commit);
       input.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') { ev.preventDefault(); input.blur(); }
+        if (ev.key === 'Tab') {
+          const alvo = celulaVizinha(td, ev.shiftKey ? -1 : 1);
+          if (alvo) { ev.preventDefault(); celulaPressionada = null; input.blur(); abrirCelula(alvo); }
+        }
         if (ev.key === 'Escape') { saved = true; renderActiveTabTableBody(); }
       });
     }
