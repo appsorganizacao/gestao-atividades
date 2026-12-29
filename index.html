@@ -549,6 +549,15 @@ font-size:14px;color:var(--ink);
 
     #tab-atividades tbody td[data-l="Atividade"] { font-weight:700; }
     #tab-atividades .ie-input { scroll-margin-top:96px; }
+
+    #tab-atividades tr.sem-duracao { background:#fef9c3; }
+    #tab-atividades tr.sem-duracao:hover { background:#fef08a; }
+    .paginacao:not(.hidden) { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; font-size:12px; color:#475569; }
+    #paginacao-nav:not(.hidden) { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+    #paginacao-nav span { padding:0 6px; font-weight:700; color:#0f172a; }
+    #paginacao-nav button { min-height:34px; padding:6px 12px; border:1px solid #cbd5e1; border-radius:10px; background:#fff; font-weight:600; color:#334155; cursor:pointer; }
+    #paginacao-nav button:hover:not(:disabled) { background:#eff6ff; border-color:#93c5fd; }
+    #paginacao-nav button:disabled { opacity:.4; cursor:default; }
 </style>
 </head>
 <body class="min-h-screen antialiased viewer-mode sem-painel">
@@ -846,6 +855,16 @@ font-size:14px;color:var(--ink);
                 <thead id="activity-table-head" class="bg-slate-50 text-slate-600 uppercase text-[11px] tracking-wide border-b border-slate-200 sticky top-0 z-10"></thead>
                 <tbody id="activity-table-body" class="divide-y divide-slate-100 bg-white"></tbody>
               </table>
+            </div>
+            <div id="paginacao" class="hidden paginacao no-print">
+              <span id="paginacao-info" aria-live="polite"></span>
+              <div id="paginacao-nav" class="hidden">
+                <button type="button" id="pag-primeira" onclick="irParaPagina('primeira')" aria-label="Primeira página" title="Primeira página">«</button>
+                <button type="button" id="pag-anterior" onclick="irParaPagina(-1)">Anterior</button>
+                <span id="paginacao-num"></span>
+                <button type="button" id="pag-proxima" onclick="irParaPagina(1)">Próxima</button>
+                <button type="button" id="pag-ultima" onclick="irParaPagina('ultima')" aria-label="Última página" title="Última página">»</button>
+              </div>
             </div>
           </div>
         </section>
@@ -2609,14 +2628,38 @@ font-size:14px;color:var(--ink);
       renderActiveTabTableBody();
     }
 
-    // As n linhas de data mais recente, mantendo a ordem em que ja apareciam na tabela
-    function ultimasLinhas(rows, n) {
-      if (rows.length <= n) return rows;
-      const data = r => /^\d{4}-\d{2}-\d{2}/.test(r['Data'] || '') ? r['Data'] + ' ' + (r['Hora início'] || '') : '';
-      const chaves = rows.map(data);
+    // Pagina 1 = datas mais recentes; dentro da pagina vale a ordem em que as linhas ja apareciam
+    function linhasDaPagina(rows, porPagina, pagina) {
+      if (rows.length <= porPagina) return rows;
+      const chaves = rows.map(r => /^\d{4}-\d{2}-\d{2}/.test(r['Data'] || '') ? r['Data'] + ' ' + (r['Hora início'] || '') : '');
       return rows.map((_, i) => i)
         .sort((a, b) => (chaves[a] < chaves[b] ? 1 : chaves[a] > chaves[b] ? -1 : a - b))
-        .slice(0, n).sort((a, b) => a - b).map(i => rows[i]);
+        .slice((pagina - 1) * porPagina, pagina * porPagina)
+        .sort((a, b) => a - b).map(i => rows[i]);
+    }
+
+    let paginaAtual = { chave: '', n: 1 };
+    function paginar(rows, tab, filtrosColuna) {
+      const porPagina = tab.isMaster ? 20 : 50;
+      const paginas = Math.max(1, Math.ceil(rows.length / porPagina));
+      // trocar de aba ou de filtro volta para a pagina 1
+      const chave = JSON.stringify([tab.id, state.tabStatusFilter, filtrosColuna, tab.isMaster ? state.globalFilter : null]);
+      if (paginaAtual.chave !== chave) paginaAtual = { chave, n: 1 };
+      paginaAtual.n = Math.min(Math.max(paginaAtual.n, 1), paginas);
+      const n = paginaAtual.n;
+      document.getElementById('paginacao').classList.toggle('hidden', rows.length === 0);
+      document.getElementById('paginacao-info').textContent =
+        `Mostrando ${(n - 1) * porPagina + 1} a ${Math.min(n * porPagina, rows.length)} de ${rows.length.toLocaleString('pt-BR')}`;
+      document.getElementById('paginacao-nav').classList.toggle('hidden', paginas === 1);
+      document.getElementById('paginacao-num').textContent = `Página ${n} de ${paginas}`;
+      ['pag-primeira', 'pag-anterior'].forEach(id => { document.getElementById(id).disabled = n === 1; });
+      ['pag-proxima', 'pag-ultima'].forEach(id => { document.getElementById(id).disabled = n === paginas; });
+      return linhasDaPagina(rows, porPagina, n);
+    }
+    function irParaPagina(destino) {
+      paginaAtual.n = destino === 'primeira' ? 1 : destino === 'ultima' ? Infinity : paginaAtual.n + destino;
+      renderActiveTabTableBody();
+      document.getElementById('tab-atividades').parentElement.scrollTop = 0;
     }
 
     function renderActiveTabTableBody() {
@@ -2644,7 +2687,7 @@ font-size:14px;color:var(--ink);
       }
 
       const fInd = document.getElementById('tab-status-filter-indicator');
-      if (state.tabStatusFilter && hasStatus && tab.isMaster) {
+      if (state.tabStatusFilter && hasStatus) {
         fInd.classList.remove('hidden');
         fInd.querySelector('b').textContent = state.tabStatusFilter;
       } else {
@@ -2655,7 +2698,7 @@ font-size:14px;color:var(--ink);
       const activeColFilterEntries = Object.entries(colFilters).filter(([, v]) => v && v.trim() !== '');
       document.getElementById('btn-clear-col-filters').classList.toggle('hidden', activeColFilterEntries.length === 0);
 
-      let visibleRows = (state.tabStatusFilter && hasStatus && tab.isMaster)
+      let visibleRows = (state.tabStatusFilter && hasStatus)
         ? allRows.filter(r => r['Status'] === state.tabStatusFilter)
         : allRows;
       if (activeColFilterEntries.length > 0) {
@@ -2669,7 +2712,7 @@ font-size:14px;color:var(--ink);
         });
       }
 
-      visibleRows = ultimasLinhas(visibleRows, tab.isMaster ? 20 : 50);
+      visibleRows = paginar(visibleRows, tab, activeColFilterEntries);
 
       const tbody = document.getElementById('activity-table-body');
       if (visibleRows.length === 0) {
@@ -2704,7 +2747,7 @@ font-size:14px;color:var(--ink);
           : '';
 
         return `
-          <tr data-row="${escapeHTML(row._id)}" class="hover:bg-slate-50 transition">
+          <tr data-row="${escapeHTML(row._id)}" class="${tab.columns.includes('Duração (min)') && !String(row['Duração (min)'] ?? '').trim() ? 'sem-duracao' : 'hover:bg-slate-50'} transition">
             ${tds}
             <td class="px-3 py-2 text-center whitespace-nowrap space-x-1 no-print admin-only">
               ${btnTrabalhar}
